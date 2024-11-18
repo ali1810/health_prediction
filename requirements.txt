@@ -1,4 +1,16 @@
 #Flask==1.1.1
+urllib3
+
+streamlit-option-menu
+Pillow
+stmol==0.0.9
+#py3Dmol==2.0.4
+#py3Dmol==1.8.1
+#stmol
+# recent change pandas~=1.4.2
+pandas
+# recent change streamlit~=1.21.0  
+streamlit 
 gunicorn==19.9.0
 tensorflow-cpu
 opencv-python-headless
