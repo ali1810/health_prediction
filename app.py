@@ -75,7 +75,20 @@ def annotate(image: np.ndarray, label: str, is_anomalous: bool) -> np.ndarray:
         scale = 512 / max(out.shape[:2])
         out = cv2.resize(out, (int(out.shape[1] * scale), int(out.shape[0] * scale)))
     colour = (0, 0, 255) if is_anomalous else (0, 170, 0)   # BGR
-    cv2.putText(out, label, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, colour, 2, cv2.LINE_AA)
+    # Scale the caption to the image, so it is neither clipped on a small image
+    # nor a speck on a large one.
+    width = out.shape[1]
+    scale = max(0.4, min(1.4, width / 420))
+    thickness = max(1, round(scale * 2))
+    (text_w, text_h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
+    if text_w > width - 16:                             # still too wide: shrink to fit
+        scale *= (width - 16) / text_w
+        thickness = max(1, round(scale * 2))
+        (text_w, text_h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
+    origin = (8, text_h + 10)
+    # Dark plate behind the text so it stays readable on a light image.
+    cv2.rectangle(out, (0, 0), (text_w + 16, text_h + 18), (0, 0, 0), -1)
+    cv2.putText(out, label, origin, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, thickness, cv2.LINE_AA)
     return out
 
 
