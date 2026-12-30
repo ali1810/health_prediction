@@ -99,3 +99,14 @@ input:focus { box-shadow: inset 0 -5px 45px rgba(100,100,100,0.4), 0 1px 1px rgb
   /* Change the background color of the dropdown button when the dropdown content is shown */
   .dropdown:hover .dropbtn {background-color: #3e8e41;}
 
+
+/* --- added during cleanup: result table, disclaimer and message styling --- */
+.disclaimer { font-size: 13px; line-height: 1.5; color: #ffb3b3; border: 1px solid #803030;
+              padding: 8px 12px; margin: 14px auto; max-width: 440px; letter-spacing: 0.4px; }
+.error      { color: #ff8080; font-size: 15px; }
+.message    { color: #9fd49f; font-size: 15px; }
+.note       { font-size: 13px; color: #bbb; max-width: 440px; margin: 10px auto; line-height: 1.5; }
+.numbers    { margin: 14px auto; font-size: 15px; border-collapse: collapse; }
+.numbers td { padding: 3px 12px; text-align: left; }
+.numbers td:last-child { font-family: monospace; text-align: right; }
+label       { display: block; font-size: 15px; margin-bottom: 6px; }

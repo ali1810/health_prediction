@@ -1,161 +1,159 @@
+"""
+Flask front-end for the cancer-image anomaly detectors.
 
-# run it with:
-# python3 app.py
+Each organ has its own convolutional autoencoder. An image is reconstructed and
+the mean squared error between input and reconstruction is compared against a
+per-organ threshold: a large error means the image does not look like the data
+the model was trained to reproduce, and is reported as anomalous.
 
-#import the necessary libraries
-from flask import Flask, render_template , request,redirect,send_file
-import os,glob
-from flask.wrappers import Request
-import tensorflow as tf
-#graph = tf.get_default_graph()
-#import threading
-from keras.models import load_model
-import seaborn as sns
+The reconstruction error and the threshold are both shown to the user, because
+a bare "Anomalous"/"Normal" label hides how close a call it was.
+
+Run locally:   python app.py
+Run deployed:  gunicorn app:app        (see Procfile)
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+import uuid
+from functools import lru_cache
+from pathlib import Path
+
 import cv2
 import numpy as np
-import pandas as pd
+from flask import Flask, render_template, request, session, url_for
+from werkzeug.utils import secure_filename
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+import cae                                   # noqa: E402
+from preprocess import load_image            # noqa: E402
+from config import (ORGANS, ALLOWED_SUFFIXES, MAX_UPLOAD_BYTES, DISCLAIMER)  # noqa: E402
+
+BASE_DIR = Path(__file__).resolve().parent
+UPLOAD_DIR = BASE_DIR / "static" / "uploads"
 
 app = Flask(__name__)
-# load the model from disk
-#test()
+app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+# Needed only to remember the selected organ between requests.
+app.secret_key = os.environ.get("SECRET_KEY") or os.urandom(32)
 
-#print(select)
 
-#model = pickle.load(open('finalized_model_96_new.pkl', 'rb'))
-#model2 = pickle.load(open('finalized_model_ethanol_98%.pkl', 'rb'))
+@lru_cache(maxsize=len(ORGANS))
+def get_model(organ: str):
+    """Load a checkpoint once and keep it; loading per request was the old behaviour."""
+    return cae.load_model(BASE_DIR / ORGANS[organ]["checkpoint"])
 
-#model=load_model('CAE_85%_lungs_model_18_08.h5')
 
-@app.route('/')
+def selected_organ() -> str:
+    organ = session.get("organ")
+    return organ if organ in ORGANS else next(iter(ORGANS))
+
+
+def reap_old_results(max_age_seconds: int = 3600) -> None:
+    """Delete annotated outputs older than an hour.
+
+    The original code emptied the whole upload directory on every request, which
+    raced between concurrent users and could delete a file another request was
+    still serving. Ageing files out instead is safe under concurrency.
+    """
+    if not UPLOAD_DIR.exists():
+        return
+    cutoff = time.time() - max_age_seconds
+    for path in UPLOAD_DIR.glob("*_result.png"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            pass
+
+
+def annotate(image: np.ndarray, label: str, is_anomalous: bool) -> np.ndarray:
+    out = image.copy()
+    if max(out.shape[:2]) > 512:                       # keep the output a sane size
+        scale = 512 / max(out.shape[:2])
+        out = cv2.resize(out, (int(out.shape[1] * scale), int(out.shape[0] * scale)))
+    colour = (0, 0, 255) if is_anomalous else (0, 170, 0)   # BGR
+    cv2.putText(out, label, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, colour, 2, cv2.LINE_AA)
+    return out
+
+
+@app.route("/", methods=["GET"])
 def index():
-    return render_template(
-        'sub.html',
-        data=[{'name':'Brain'}, {'name':'Breast'}, {'name':'Lungs'},{'name':'Skin'}])
+    return render_template("sub.html", organs=list(ORGANS),
+                           selected=selected_organ(), disclaimer=DISCLAIMER)
 
-@app.route("/test" , methods=['GET', 'POST'])
-def test(): 
-    #def handle_view(select):
-    global select 
-    global model 
-    select = request.form.get('comp_select')
-    #select = str(select)
-    if select =='Brain':
-        model=load_model('CAE_87%_brain_model_18_08.h5')
-    elif select =='Breast':
-        model=load_model('CAE_89%_breast_model_18_08.h5')
-    elif select == 'Lungs':
-        model=load_model('CAE_85%_lungs_model_18_08.h5')
+
+@app.route("/select", methods=["POST"])
+def select():
+    choice = request.form.get("comp_select")
+    if choice in ORGANS:
+        session["organ"] = choice
+        message = f"Selected: {choice}"
     else:
-        model=load_model('CAE_98_skin_model_18_08.h5')   
+        message = "Please choose one of the listed options."
+    return render_template("sub.html", organs=list(ORGANS), selected=selected_organ(),
+                           message=message, disclaimer=DISCLAIMER)
 
-         #return "Thanks"
-   #print(model)
-    return render_template('sub.html',solvent_text = "The Selected Cancer Disease is {}".format(select)) # just to see what select isprint(test.model)
-#threading.thread.start_new_thread(handle_sub_view, select)
 
-#@app.route('/predict', methods=['POST'])
-#def predict():
-    #if request.method == "POST":
-     #   smiles = request.form["smiles"]
-        #print(smiles)
-    #predOUT = predictSingle(smiles, model)
-    #predOUT = predOUT +0.20
-
-    #return render_template('sub.html', prediction_text = "The log S is {}".format(predOUT))
-    #return render_template('sub.html',resu= "The log S is {}".format(predOUT))  
-
-app.config["UPLOAD_PATH"]=  'static/uploads'
-#app.config["DOWNLOAD_PATH"]='C:/Users/ali/Desktop/solub_herokuu-main/static/downloads'
-@app.route('/upload_file', methods=["GET", "POST"])
+@app.route("/upload_file", methods=["GET", "POST"])
 def upload_file():
-    if request.method == 'POST':
-        if select == 'Lungs':
-            model=load_model('CAE_85%_lungs_model_18_08.h5')
-            dir = app.config["UPLOAD_PATH"]
-            for f in os.listdir(dir):
-               os.remove(os.path.join(dir, f))
-            f=request.files['file_name']
-            f.save(os.path.join(app.config['UPLOAD_PATH'], f.filename))
-            image = cv2.imread(os.path.join(app.config['UPLOAD_PATH'], f.filename))
-            img1=cv2.cvtColor(image,cv2.COLOR_BGR2LAB)
-            img1 =cv2.resize(img1,(48,48)) 
-            img1 = img1.astype('float32') / 255.
-            img1 = np.reshape(img1, [1,48,48,3])
-            preds = model.predict(img1)
-            mse = np.mean((img1 - preds) ** 2)
-            label = "Anomalous" if mse > 0.005264 else "normal"
-            color = (255, 0, 0) if mse > 0.005264 else (0, 255, 0)
-            cv2.putText(image,label, (15,  20), cv2.FONT_HERSHEY_SIMPLEX,
-	        0.9,color,4)
-            cv2.imwrite('static/uploads/output.png',image)  
-            result = os.path.join('static/uploads/output.png') 
-        elif select =='Breast':
-            model=load_model('CAE_89%_breast_model_18_08.h5')    
-            dir = app.config["UPLOAD_PATH"]
-            for f in os.listdir(dir):
-                   os.remove(os.path.join(dir, f))
-            f=request.files['file_name']
-            f.save(os.path.join(app.config['UPLOAD_PATH'], f.filename))
-            image = cv2.imread(os.path.join(app.config['UPLOAD_PATH'], f.filename))
-            img1=cv2.cvtColor(image,cv2.COLOR_BGR2LAB)
-            img1 =cv2.resize(img1,(48,48)) 
-            img1 = img1.astype('float32') / 255.
-            img1 = np.reshape(img1, [1,48,48,3])
-            preds = model.predict(img1)
-            mse = np.mean((img1 - preds) ** 2)
-            image1 =cv2.resize(image,(128,128)) 
-            label = "Anomalous" if mse > 0.003288 else "normal"
-            color = (255, 0, 0) if mse > 0.003288 else (0, 255, 0)
-            cv2.putText(image1,label, (15, 20), cv2.FONT_HERSHEY_SIMPLEX,
-	        0.9,color,4)
-            cv2.imwrite('static/uploads/output.png',image1)
-            result = os.path.join('static/uploads/output.png')
-        elif select =='Brain':
-            model=load_model('CAE_87%_brain_model_18_08.h5')
-            dir = app.config["UPLOAD_PATH"]
-            for f in os.listdir(dir):
-                   os.remove(os.path.join(dir, f))
-            f=request.files['file_name']
-            f.save(os.path.join(app.config['UPLOAD_PATH'], f.filename))
-            image = cv2.imread(os.path.join(app.config['UPLOAD_PATH'], f.filename))
-            img1=cv2.cvtColor(image,cv2.COLOR_BGR2LAB)
-            img1 =cv2.resize(img1,(48,48)) 
-            img1 = img1.astype('float32') / 255.
-            img1 = np.reshape(img1, [1,48,48,3])
-            preds = model.predict(img1)
-            mse = np.mean((img1 - preds) ** 2)
-            label = "Anomalous" if mse > 0.01145 else "normal"
-            color = (255, 0, 0) if mse > 0.01145 else (0, 255, 0)
-            cv2.putText(image,label, (15,  20), cv2.FONT_HERSHEY_SIMPLEX,
-	        0.9,color,4)
-            cv2.imwrite('static/uploads/output.png',image)  
-            result = os.path.join('static/uploads/output.png')
-        else:
-            model=load_model('CAE_98_skin_model_18_08.h5')
-            dir = app.config["UPLOAD_PATH"]
-            #for zippath in glob.iglob(os.path.join(dir, '*.png')):
-            #    os.remove(zippath)
-            for f in os.listdir(dir):
-                   os.remove(os.path.join(dir, f))
-            
-            f=request.files['file_name']
-            f.save(os.path.join(app.config['UPLOAD_PATH'], f.filename))
-            image = cv2.imread(os.path.join(app.config['UPLOAD_PATH'], f.filename))
-            img1=cv2.cvtColor(image,cv2.COLOR_BGR2LAB)
-            img1 =cv2.resize(img1,(48,48)) 
-            img1 = img1.astype('float32') / 255.
-            img1 = np.reshape(img1, [1,48,48,3])
-            preds = model.predict(img1)
-            mse = np.mean((img1 - preds) ** 2)
-            label = "Anomalous" if mse > 0.002203 else "normal"
-            color = (0, 0, 255) if mse > 0.002203 else (0, 255, 0)
-            cv2.putText(image,label, (15,  20), cv2.FONT_HERSHEY_SIMPLEX,
-	        0.9,color,4)
-            cv2.imwrite('static/uploads/output.png',image)  
-            result = os.path.join('static/uploads/output.png')      
-        return render_template('show.html', result=result)
-        
-    return render_template("upload_file.html", msg="Please choose a image for {}".format(select))    
-if __name__ == "__main__":
-    app.run(debug=True, port=7000)
+    organ = selected_organ()
+    if request.method != "POST":
+        return render_template("upload_file.html", organ=organ, disclaimer=DISCLAIMER)
 
+    upload = request.files.get("file_name")
+    if upload is None or not upload.filename:
+        return render_template("upload_file.html", organ=organ,
+                               error="No file was chosen.", disclaimer=DISCLAIMER)
+
+    # secure_filename strips any directory component; without it a crafted name
+    # could be written outside the upload directory.
+    name = secure_filename(upload.filename)
+    if Path(name).suffix.lower() not in ALLOWED_SUFFIXES:
+        return render_template("upload_file.html", organ=organ,
+                               error=f"Unsupported file type: {Path(name).suffix or 'none'}",
+                               disclaimer=DISCLAIMER)
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    reap_old_results()
+    token = uuid.uuid4().hex                       # unique per request: no cross-user clobbering
+    stored = UPLOAD_DIR / f"{token}{Path(name).suffix.lower()}"
+    upload.save(stored)
+
+    try:
+        batch = load_image(stored)
+        if batch is None:
+            return render_template("upload_file.html", organ=organ,
+                                   error="That file could not be read as an image.",
+                                   disclaimer=DISCLAIMER)
+        model = get_model(organ)
+        mse = float(cae.reconstruction_error(model, batch[None, ...])[0])
+        threshold = ORGANS[organ]["threshold"]
+        is_anomalous = mse > threshold
+        label = "Anomalous" if is_anomalous else "Normal"
+
+        original = cv2.imread(str(stored))
+        result_name = f"{token}_result.png"
+        cv2.imwrite(str(UPLOAD_DIR / result_name), annotate(original, label, is_anomalous))
+    finally:
+        stored.unlink(missing_ok=True)             # keep only the annotated output
+
+    return render_template(
+        "show.html", organ=organ, label=label, mse=mse, threshold=threshold,
+        ratio=mse / threshold if threshold else float("nan"),
+        result=url_for("static", filename=f"uploads/{result_name}"),
+        disclaimer=DISCLAIMER,
+    )
+
+
+@app.errorhandler(413)
+def too_large(_):
+    return render_template("upload_file.html", organ=selected_organ(),
+                           error=f"File is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+                           disclaimer=DISCLAIMER), 413
+
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 7000)), debug=False)

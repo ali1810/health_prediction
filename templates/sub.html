@@ -1,40 +1,32 @@
 <!DOCTYPE html>
-<html >
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Solubility Prediction</title>
-  <link href='https://fonts.googleapis.com/css?family=Pacifico' rel='stylesheet' type='text/css'>
-<link href='https://fonts.googleapis.com/css?family=Arimo' rel='stylesheet' type='text/css'>
-<link href='https://fonts.googleapis.com/css?family=Hind:300' rel='stylesheet' type='text/css'>
-<link href='https://fonts.googleapis.com/css?family=Open+Sans+Condensed:300' rel='stylesheet' type='text/css'>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cancer Image Anomaly Detection</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
-  <body style="background: #000;">
-      <div class="login">
-      <form class="form-inline" method="POST" action="{{ url_for('test') }}">
-        <div class="form-group">
-          <div class="input-group">
-            <h4>Medical Image Prediction</h4>
-              <span class="input-group-addon">Please select the Disease</span>
-                  <select name="comp_select" class="selectpicker form-control">
-                    {% for o in data %}
-                    <option value="{{ o.name }}">{{ o.name }}</option>
-                    {% endfor %}
-                  </select>
-          </div>
-          <button type="submit" class="btn btn-default">Select</button>
-        </div>
-         {{ solvent_text }} 
-      </form> 
-           
-               
-        <h10> Please Click on upload file  button <h10>
-        <form action="/upload_file" method="get">
-  
-        <button type="Upload" class="btn btn-primary btn-block btn-large">Upload file</button>
+<body>
+  <div class="login">
+    <h1>Cancer Image Anomaly Detection</h1>
+    <p class="disclaimer">{{ disclaimer }}</p>
+
+    <form method="POST" action="{{ url_for('select') }}">
+      <label for="comp_select">Tissue type</label>
+      <select id="comp_select" name="comp_select" class="form-control">
+        {% for organ in organs %}
+          <option value="{{ organ }}" {% if organ == selected %}selected{% endif %}>{{ organ }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-default">Select</button>
     </form>
-   <br>
-   <br>
- </div>
+
+    {% if message %}<p class="message">{{ message }}</p>{% endif %}
+
+    <p>Currently selected: <strong>{{ selected }}</strong></p>
+    <form action="{{ url_for('upload_file') }}" method="get">
+      <button type="submit" class="btn btn-primary btn-block btn-large">Upload an image</button>
+    </form>
+  </div>
 </body>
 </html>

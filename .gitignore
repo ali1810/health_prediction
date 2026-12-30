@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Uploaded and generated images are per-request scratch, not source.
+static/uploads/*
+!static/uploads/.gitkeep
+
+# Evaluation output
+results/
+*.png
+!static/css/*.png

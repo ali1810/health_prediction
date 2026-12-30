@@ -1,95 +1,77 @@
-import streamlit as st
+"""
+Streamlit front-end for the same models (this is what the hosted demo runs).
+
+Kept alongside app.py because the two are deployed differently: Flask behind
+gunicorn, Streamlit on Streamlit Community Cloud. Both use the same inference
+code in src/cae.py and the same settings in src/config.py, so they cannot drift
+apart.
+
+Run:  streamlit run app2.py
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
 import cv2
 import numpy as np
-from keras.models import load_model
-from keras.losses import MeanSquaredError
+import streamlit as st
 from PIL import Image
-import os
 
-# Function to load the appropriate model
-@st.cache_resource  # Caches the model to avoid reloading for each prediction
-def load_cancer_model(selection):
-    custom_objects = {'mse': MeanSquaredError()}
-    if selection == 'Brain':
-        return load_model('CAE_87%_brain_model_18_08.h5', custom_objects=custom_objects)
-    elif selection == 'Breast':
-        return load_model('CAE_89%_breast_model_18_08.h5', custom_objects=custom_objects)
-    elif selection == 'Lungs':
-        return load_model('CAE_85%_lungs_model_18_08.h5', custom_objects=custom_objects)
-    else:
-        return load_model('CAE_98_skin_model_18_08.h5', custom_objects=custom_objects)
+BASE_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE_DIR / "src"))
+import cae                                        # noqa: E402
+from config import ORGANS, DISCLAIMER            # noqa: E402
 
-# Function to process and predict the uploaded image
-def process_image(image, model, threshold):
-    image = np.array(image)
-    # Convert to LAB color space and resize
-    img1 = cv2.cvtColor(image, cv2.COLOR_RGB2LAB)
-    img1 = cv2.resize(img1, (48, 48))
-    img1 = img1.astype('float32') / 255.0
-    img1 = np.reshape(img1, [1, 48, 48, 3])
+INPUT_SIZE = 48
 
-    # Predict and calculate MSE
-    preds = model.predict(img1)
-    mse = np.mean((img1 - preds) ** 2)
 
-    # Determine the label based on the threshold
-    label = "Anomalous" if mse > threshold else "Normal"
-    color = (255, 0, 0) if mse > threshold else (0, 255, 0)
+@st.cache_resource
+def get_model(organ: str):
+    return cae.load_model(BASE_DIR / ORGANS[organ]["checkpoint"])
 
-    # Add label text to the image
-    output_image = cv2.putText(
-        image.copy(),
-        label,
-        (15, 20),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.9,
-        color,
-        2
+
+def score(image_rgb: np.ndarray, model) -> float:
+    """PIL hands us RGB, so the conversion is RGB2LAB here and BGR2LAB in app.py."""
+    lab = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2LAB)
+    lab = cv2.resize(lab, (INPUT_SIZE, INPUT_SIZE)).astype("float32") / 255.0
+    return float(cae.reconstruction_error(model, lab[None, ...])[0])
+
+
+def main() -> None:
+    st.set_page_config(page_title="Cancer Image Anomaly Detection")
+    st.title("Cancer Image Anomaly Detection")
+    st.warning(DISCLAIMER)
+
+    organ = st.sidebar.selectbox("Tissue type", list(ORGANS))
+    threshold = ORGANS[organ]["threshold"]
+    st.sidebar.caption(
+        f"Threshold for {organ}: {threshold:g}. Inherited from the original project; "
+        "not derived from any evaluation in this repository."
     )
 
-    return output_image, label, mse
+    uploaded = st.file_uploader("Image file", type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"])
+    if uploaded is None:
+        st.info("Upload an image to score it.")
+        return
 
-# Streamlit App
-def main():
-    st.title("Cancer Detection System")
-    st.write("Upload an image to detect anomalies.")
+    image = Image.open(uploaded).convert("RGB")
+    st.image(image, caption="Input", use_container_width=True)
+    if not st.button("Score this image"):
+        return
 
-    # Sidebar for model selection
-    st.sidebar.header("Select Cancer Type")
-    cancer_type = st.sidebar.selectbox(
-        "Cancer Type",
-        ["Brain", "Breast", "Lungs", "Skin"]
-    )
-    st.sidebar.write(f"You selected: {cancer_type}")
+    mse = score(np.array(image), get_model(organ))
+    anomalous = mse > threshold
+    ratio = mse / threshold if threshold else float("nan")
 
-    # Load the selected model
-    model = load_cancer_model(cancer_type)
+    (st.error if anomalous else st.success)(f"{'Anomalous' if anomalous else 'Normal'}")
+    left, middle, right = st.columns(3)
+    left.metric("Reconstruction MSE", f"{mse:.6f}")
+    middle.metric("Threshold", f"{threshold:.6f}")
+    right.metric("Error / threshold", f"{ratio:.2f}")
+    if 0.8 < ratio < 1.25:
+        st.caption("This was a marginal call: the error sits close to the threshold.")
 
-    # Set thresholds for each cancer type
-    thresholds = {
-        "Brain": 0.01145,
-        "Breast": 0.003288,
-        "Lungs": 0.005264,
-        "Skin": 0.002203
-    }
-    threshold = thresholds[cancer_type]
-
-    # File uploader
-    uploaded_file = st.file_uploader("Upload an image file", type=["png", "jpg", "jpeg"])
-    if uploaded_file is not None:
-        # Load and display the uploaded image
-        image = Image.open(uploaded_file)
-        st.image(image, caption="Uploaded Image", use_column_width=True)
-
-        # Predict button
-        if st.button("Predict"):
-            # Process and predict
-            output_image, label, mse = process_image(image, model, threshold)
-
-            # Display results
-            st.image(output_image, caption=f"Prediction: {label}", use_column_width=True)
-            st.write(f"Mean Squared Error (MSE): {mse:.6f}")
-            st.success(f"Result: {label}")
 
 if __name__ == "__main__":
     main()
